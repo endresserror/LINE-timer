@@ -20,9 +20,15 @@ namespace LineTimer {
             Handle = handle; Pid = pid; Started = started; Name = name;
         }
         internal bool SameRow(Chat other) {
-            return Pid==other.Pid && Started==other.Started && Name==other.Name &&
-                Source!=IntPtr.Zero && Source==other.Source && RowId!=null && other.RowId!=null &&
-                RowId.SequenceEqual(other.RowId);
+            return Name==other.Name && SameListItem(other);
+        }
+        private bool SameListItem(Chat other) {
+            return Pid==other.Pid && Started==other.Started && Source!=IntPtr.Zero && Source==other.Source &&
+                RowId!=null && other.RowId!=null && RowId.SequenceEqual(other.RowId);
+        }
+        // A rename is a notification only, never permission to transfer a selection.
+        internal bool SameLocation(Chat other) {
+            return (IsOpen && Handle==other.Handle && Pid==other.Pid && Started==other.Started) || SameListItem(other);
         }
         internal Chat Link(Chat row) {
             if (Pid==row.Pid && Started==row.Started && Name==row.Name && row.RowId!=null) {
@@ -50,10 +56,16 @@ namespace LineTimer {
         [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
         [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h,int index, StringBuilder buf, int size,out int len);
+#if LINE_TIMER_TESTS
+        // The monitor tests only enumerate their own mock WPF windows.
+        private static readonly string AppName = Process.GetCurrentProcess().ProcessName;
+        private static bool Allowed(int pid) { return pid == Process.GetCurrentProcess().Id; }
+#else
         private const string AppName = "LINE";
         private static bool Allowed(int pid) {
             return pid > 0;
         }
+#endif
         private static string Caption(IntPtr h) {
             var b = new StringBuilder(1024);
             int n = GetWindowText(h,b,b.Capacity);
@@ -78,25 +90,41 @@ namespace LineTimer {
         }
         internal bool Running { get; private set; }
         internal int Unrecognized { get; private set; }
+        // Capture and open may poll frequently. Only Scan requests version metadata.
         private Chat[] NativeWindows() {
+            return ReadNativeWindows(null);
+        }
+        private Chat[] ReadNativeWindows(ScanReport report) {
             var list = new List<Chat>();
             Running = false; Unrecognized = 0;
             var owners = new Dictionary<int,long>();
-            foreach (var p in Process.GetProcessesByName(AppName)) using (p) {
+            Process[] processes;
+            try { processes = Process.GetProcessesByName(AppName); }
+            catch {
+                if (report == null) throw;
+                report.ProcessListFailed = true;
+                return list.ToArray();
+            }
+            foreach (var p in processes) using (p) {
                 try {
                     if (!Allowed(p.Id)) continue;
                     Running = true;
                     owners[p.Id] = p.StartTime.ToUniversalTime().Ticks;
-                } catch { /* An inaccessible or exiting process is never a target. */ }
+                } catch {
+                    if (report != null) report.ProcessErrors++;
+                    continue;
+                }
+                if (report != null) report.ReadVersion(p);
             }
             if (owners.Count == 0) return list.ToArray();
-            EnumWindows(delegate(IntPtr h,IntPtr _) {
+            bool completed = EnumWindows(delegate(IntPtr h,IntPtr _) {
                 int id; GetWindowThreadProcessId(h,out id);
                 if (!owners.ContainsKey(id) || !IsWindowVisible(h)) return true;
                 var title = Caption(h);
                 if (!String.IsNullOrWhiteSpace(title)) list.Add(new Chat(h,id,owners[id],title));
                 return true;
             },IntPtr.Zero);
+            if (report != null && !completed) report.WindowListFailed = true;
             return list.OrderBy(c=>c.Name,StringComparer.CurrentCulture).ToArray();
         }
 
@@ -104,6 +132,7 @@ namespace LineTimer {
             internal AutomationElement Area;
             internal ValuePattern Value;
             internal bool KeyUpFailed;
+            internal volatile bool Recheck;
             internal string Read() {
                 string text = Value.Current.Value;
                 if (text == null) throw new InvalidOperationException("本文を確認できません。");
@@ -208,7 +237,11 @@ namespace LineTimer {
             Editor field = prepared[p];
             CheckWindow(p.Chat);
             CheckDesktop();
-            if (!field.Area.Current.IsEnabled || field.Read() != p.Text)
+            // If the monitor lost the editor, require the original to be the
+            // unique active composer again. Never redirect Enter to another one.
+            if (field.Recheck && !Automation.Compare(field.Area, GetEditor(p.Chat).Area))
+                throw new InvalidOperationException("入力欄が変わりました。予約をやり直してください。");
+            if (!field.Area.Current.IsEnabled || field.Value.Current.IsReadOnly || field.Read() != p.Text)
                 throw new InvalidOperationException("下書きが変更または削除されています。");
             CheckWindow(p.Chat);
             return field;

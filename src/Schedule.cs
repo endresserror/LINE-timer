@@ -103,6 +103,7 @@ namespace LineTimer {
             if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("実行済みです。");
             Plan.Validate(jobs, target, now());
             var result = new Outcome { Skipped = jobs.Length };
+            ReservationMonitor monitor = null;
             bool ok = true;
             try {
                 stage("入力欄を確認中");
@@ -143,21 +144,26 @@ namespace LineTimer {
                     typeof(Batch).GetMethod("Gate", System.Reflection.BindingFlags.NonPublic |
                         System.Reflection.BindingFlags.Static).MethodHandle);
                 var warm = app as IDispatchWarmup;
+                var source = app as IReservationMonitor;
+                if (source != null) monitor = new ReservationMonitor(source,jobs,report);
                 bool warmed = false;
                 while (true) {
                     token.ThrowIfCancellationRequested();
                     double ms = (target - now()).TotalMilliseconds;
                     if (ms <= 0) break;
+                    if (ms > 4500 && monitor != null) monitor.Tick(ms);
                     if (!warmed && ms <= 4500 && ms > 1200) {
                         warmed = true;
                         // Wake up the cached accessibility providers before the deadline.
-                        foreach (var p in jobs) {
+                        for (int i=0; i<jobs.Length; i++) {
                             if ((target - now()).TotalMilliseconds < 1000) break;
                             token.ThrowIfCancellationRequested();
+                            string warning = null;
                             try {
-                                if (warm != null) warm.WarmUp(p);
-                                else app.IsEmpty(p);
-                            } catch { /* A fresh check always runs at dispatch. */ }
+                                if (warm != null) warm.WarmUp(jobs[i]);
+                                else app.IsEmpty(jobs[i]);
+                            } catch (Exception e) { warning = Explain(e); }
+                            if (monitor != null) monitor.Update(i,warning);
                         }
                         continue;
                     }
@@ -167,6 +173,7 @@ namespace LineTimer {
                 }
                 // No UI dispatches, formatting, or logging between recipients.
                 // The timestamp is taken after the key pair, as in earlier builds.
+                monitor = null; // The dispatch loop now owns all final row statuses.
                 try {
                     for (int i=0; i<jobs.Length; i++) {
                         token.ThrowIfCancellationRequested();
@@ -188,6 +195,7 @@ namespace LineTimer {
                             posted[i] = " +" + ms.ToString("0.00",CultureInfo.InvariantCulture) + " ms";
                             report(jobs[i],"要確認\n" + posted[i]);
                         } else if (errors[i]!=null) report(jobs[i],"未送信　" + Explain(errors[i]));
+                        else report(jobs[i],"未送信");
                     }
                 }
                 for (int k=0; k<jobs.Length; k++) {
@@ -208,6 +216,8 @@ namespace LineTimer {
             } catch (OperationCanceledException) {
                 result.Cancelled = true;
                 result.Uncertain = result.Requested - result.Cleared;
+            } finally {
+                if (monitor != null) monitor.ClearWarnings();
             }
             return result;
         }

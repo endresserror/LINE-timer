@@ -11,7 +11,7 @@ using System.Windows.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("LINE送信タイマー")]
 [assembly: System.Reflection.AssemblyProduct("LINE送信タイマー")]
-[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.4.0.0")]
 
 namespace LineTimer {
     internal sealed partial class MainScreen {
@@ -31,19 +31,21 @@ namespace LineTimer {
                 Get<MenuItem>(id+"Menu").Click += delegate { Press(id); };
             Get<MenuItem>("QuitMenu").Click += delegate { win.Close(); };
             Get<MenuItem>("RefreshMenu").Click += delegate { Press("Reload"); };
+            Btn("ShowDiagnostics").Click += delegate { ShowDiagnostics(); };
+            Get<MenuItem>("DiagnosticsMenu").Click += delegate { ShowDiagnostics(); };
             Get<MenuItem>("AboutMenu").Click += delegate {
-                MessageBox.Show(win,"LINE送信タイマー  2.3\r\nWindows版LINE用の非公式アプリです。\r\n\r\n" + Label("Diagnostics").Text,
+                MessageBox.Show(win,"LINE送信タイマー  2.4\r\nWindows版LINE用の非公式アプリです。\r\n\r\n" + diagnosticDetails,
                     "バージョン情報",MessageBoxButton.OK,MessageBoxImage.None);
             };
             Get<TextBox>("Filter").TextChanged += delegate { FilterRows(); };
             Btn("Help").Click += delegate {
                 MessageBox.Show(win,
-                    "1. LINEで「トーク」タブを開き、タイマーで「一覧を更新」を押します。\r\n" +
+                    "1. LINEで「トーク」タブを開きます。送信先は自動で更新されます（手動更新はF5）。\r\n" +
                     "2. 送信先を選び、「トークを開く」を押します。\r\n" +
                     "3. 本文と送信日時を入力し、「入力欄を確認」を押します。\r\n" +
                     "4. LINEの送信方法を「Enter」に設定し、「予約内容を確認」を押します。\r\n5. 送信先と本文を確認し、「この内容で予約する」を押します。\r\n\r\n" +
                     "一覧に相手がいない場合は、LINEのトーク画面で「別のウィンドウで開く」を選びます。\r\nタイマーで「送信先を追加」を押し、相手のトークの入力欄をクリックしてF8キーを押します。\r\n\r\n" +
-                    "予約を確定すると、各トークに下書きが入ります。取り消しても下書きは残ります。\r\n送信が終わるまで、トークを開いたままにして、PCをロックしないでください。\r\n初めて使うときは、自分の「Keepメモ」でお試しください。",
+                    "「LINEの診断」でバージョンや一覧を取得できない理由を確認できます。\r\n予約を確定すると、各トークに下書きが入ります。取り消しても下書きは残ります。\r\n送信が終わるまで、トークを開いたままにして、PCをロックしないでください。\r\n初めて使うときは、自分の「Keepメモ」でお試しください。",
                     "LINE送信タイマーの使い方",MessageBoxButton.OK,MessageBoxImage.None);
             };
             Btn("Clear").Click += delegate {
@@ -89,21 +91,6 @@ namespace LineTimer {
             note.Text=hidden>0 ? "絞り込みで非表示になった"+hidden+"件も送信先に含まれます。" : "一致するトークはありません。";
             note.Visibility=hidden>0 || (rows.Count>0 && visible==0) ? Visibility.Visible : Visibility.Collapsed;
         }
-        private DateTime lastProbe;
-        // Only monitor idle rows. A confirmed plan always keeps its original handle.
-        private void CheckVisibleRows(DateTime now) {
-            if (busy || reviewing || (now>=lastProbe && (now-lastProbe).TotalMilliseconds<800)) return;
-            lastProbe=now;
-            bool changed=false;
-            foreach (var r in rows) {
-                if (!r.Chat.IsOpen || !r.Box.IsEnabled || r.Closed) continue;
-                if (LineWindow.Probe(r.Chat)!=LineWindow.State.Missing) continue;
-                changed=true; r.Closed=true;
-                if (r.Detail.Text==r.ModeBeforeClose || r.Detail.Text=="確認済み")
-                    SetRowStatus(r,r.Mode,true);
-            }
-            if (changed) Label("Diagnostics").Text=WindowSummary();
-        }
         private async Task<bool> ConnectSelected() {
             if (busy || reviewing) return false;
             var chosen=rows.Where(r=>r.Selected).ToArray();
@@ -129,14 +116,14 @@ namespace LineTimer {
             string intro=reconnect ? "閉じたトークがあるため、送信先を再確認します。\r\n" : "";
             string people=String.Join("\r\n",missing.Take(8).Select(r=>"・"+r.Chat.Name+(r.Closed?"（再確認）":"")));
             if (missing.Length>8) people+="\r\nほか "+(missing.Length-8)+"件";
-            if (MessageBox.Show(win,intro+"次の"+missing.Length+"件のトークを、それぞれ別のウィンドウで開きますか？\r\n\r\n"+people+
-                "\r\n\r\n未読のメッセージが既読になることがあります。この時点では、下書きの作成や送信は行いません。",
-                "トークを開く",MessageBoxButton.OKCancel,MessageBoxImage.None,MessageBoxResult.Cancel)!=MessageBoxResult.OK)
-                return false;
             Lock(true);
             int errors=0;
             string firstFailure=null;
             try {
+                if (MessageBox.Show(win,intro+"次の"+missing.Length+"件のトークを、それぞれ別のウィンドウで開きますか？\r\n\r\n"+people+
+                    "\r\n\r\n未読のメッセージが既読になることがあります。この時点では、下書きの作成や送信は行いません。",
+                    "トークを開く",MessageBoxButton.OKCancel,MessageBoxImage.None,MessageBoxResult.Cancel)!=MessageBoxResult.OK)
+                    return false;
                 foreach(var r in missing) {
                     try {
                         SetRowStatus(r,"開いています");
@@ -215,7 +202,8 @@ namespace LineTimer {
                 throw new InvalidOperationException("同じ名前のトークがあります。LINEで表示名を変更し、一覧を更新してください。");
             if (same.Count==0) Populate(rows.Select(r=>r.Chat).Concat(new[]{selected}).ToArray(),true,0);
             var bound=rows.Single(r=>r.Chat.Name==selected.Name);
-            bound.Chat=selected;
+            if (bound.Chat.Same(selected)) selected.Link(bound.Chat);
+            bound.Chat=selected; bound.Closed=false;
             Get<TextBox>("Filter").Clear();
             bound.Box.IsChecked=true; SetRowStatus(bound,bound.Mode);
             bound.Box.BringIntoView();

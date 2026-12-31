@@ -27,11 +27,16 @@ namespace LineTimer {
         }
 
         private static AutomationElement FindComposer(AutomationElement root, int pid) {
+            bool multiple;
+            return FindComposer(root,pid,out multiple);
+        }
+        private static AutomationElement FindComposer(AutomationElement root, int pid, out bool multiple) {
+            multiple = false;
             // Prefer Qt's named message editor. A fallback editor must be unique,
             // in the bottom of this separate window and neither search nor password.
             var known = root.FindAll(TreeScope.Descendants,ByClass("AutoSuggestTextArea"));
             if (known.Count == 1) return known[0];
-            if (known.Count > 1) return null;
+            if (known.Count > 1) { multiple = true; return null; }
             var box = root.Current.BoundingRectangle;
             if (box.IsEmpty || box.Height < 80) return null;
             AutomationElement match = null;
@@ -46,7 +51,7 @@ namespace LineTimer {
                     label != "enter a message" && label != "type a message") continue;
                 object obj;
                 if (!e.TryGetCurrentPattern(ValuePattern.Pattern,out obj) || ((ValuePattern)obj).Current.IsReadOnly) continue;
-                if (match != null) return null;
+                if (match != null) { multiple = true; return null; }
                 match = e;
             }
             return match;
@@ -59,6 +64,9 @@ namespace LineTimer {
         private static List<Item> ListItems(Chat main) {
             var root = AutomationElement.FromHandle(main.Handle);
             if (root == null || root.Current.ProcessId != main.Pid || !IsMain(main,root)) return new List<Item>();
+            return ReadItems(main,root,null);
+        }
+        private static List<Item> ReadItems(Chat main, AutomationElement root, ScanReport report) {
             // Do not treat a chat history, search results, or a list of contacts as chat rows.
             var panels = root.FindAll(TreeScope.Descendants,ByClass("MainChatPanel"));
             AutomationElement list = null;
@@ -81,7 +89,10 @@ namespace LineTimer {
                 }
             }
             var result = new List<Item>();
-            if (list == null) return result;
+            if (list == null) {
+                if (report != null) report.MissingLists++;
+                return result;
+            }
             foreach (AutomationElement button in list.FindAll(TreeScope.Children,ByType(ControlType.Button))) {
                 try {
                     if (button.Current.ProcessId!=main.Pid || !button.Current.IsEnabled) continue;
@@ -94,33 +105,102 @@ namespace LineTimer {
                     chat.Source = main.Handle;
                     chat.RowId = button.GetRuntimeId();
                     result.Add(new Item { Chat=chat, Button=button });
-                } catch (ElementNotAvailableException) { }
+                } catch (ElementNotAvailableException) {
+                    if (report != null) report.VanishedRows++;
+                }
             }
+            if (report != null && result.Count == 0) report.EmptyLists++;
             return result;
         }
 
+        // Keep UIA labels, file paths and exception messages out of diagnostics.
+        private sealed class ScanReport {
+            private readonly SortedSet<string> versions = new SortedSet<string>(StringComparer.Ordinal);
+            internal bool ProcessListFailed, WindowListFailed;
+            internal int ProcessErrors, VersionErrors, MissingLists, EmptyLists, VanishedRows;
+            internal int InvalidRoots, NoEditor, MultipleEditors, AutomationErrors, OtherErrors;
+
+            internal void ReadVersion(Process process) {
+                try {
+                    var info = process.MainModule.FileVersionInfo;
+                    string version = new Version(info.FileMajorPart,info.FileMinorPart,info.FileBuildPart,info.FilePrivatePart).ToString();
+                    if (version == "0.0.0.0") VersionErrors++;
+                    else versions.Add(version);
+                } catch { VersionErrors++; }
+            }
+            private static void Add(List<string> lines, string label, int count) {
+                if (count > 0) lines.Add(label + "　" + count + "件");
+            }
+            internal string Describe(LineWindow app) {
+                var lines = new List<string> { app.Diagnostics,
+                    "Windows版LINEのファイルバージョン　" + (versions.Count == 0 ? "取得できません" : String.Join("、",versions)),
+                    "検出したウィンドウ　" + app.WindowsSeen + "件" };
+                Add(lines,"プロセス情報を取得できなかった件数",ProcessErrors);
+                Add(lines,"バージョンを取得できないプロセス",VersionErrors);
+                Add(lines,"トーク一覧が見つからないメイン画面",MissingLists);
+                Add(lines,"読み取れるトークがない一覧",EmptyLists);
+                Add(lines,"読み取り中に消えた一覧の項目",VanishedRows);
+                Add(lines,"所有元を確認できないウィンドウ",InvalidRoots);
+                Add(lines,"入力欄が見つからないウィンドウ",NoEditor);
+                Add(lines,"入力欄の候補が複数あるウィンドウ",MultipleEditors);
+                Add(lines,"画面情報の取得エラー（UI Automation）",AutomationErrors);
+                Add(lines,"その他の読み取りエラー",OtherErrors);
+
+                if (ProcessListFailed || WindowListFailed || ProcessErrors + InvalidRoots + AutomationErrors + OtherErrors > 0)
+                    lines.Add("LINEとタイマーをどちらも通常の権限で開き直してください。");
+                if (!ProcessListFailed && (!app.Running || app.RowCount == 0 || MissingLists + EmptyLists + VanishedRows > 0))
+                    lines.Add("LINEにログインし、「トーク」タブを表示してから一覧を更新してください。");
+                if (NoEditor + MultipleEditors > 0)
+                    lines.Add("検索や返信を終了し、トークを別のウィンドウで開いてから「送信先を追加」をお試しください。");
+                return String.Join(Environment.NewLine,lines);
+            }
+        }
+        private ScanReport scanReport;
         internal int WindowsSeen, RowCount, SeparateCount;
+        internal bool ScanFailed {
+            get { return scanReport != null && (scanReport.ProcessListFailed || scanReport.WindowListFailed); }
+        }
+        internal string DiagnosticDetails {
+            get { return scanReport == null ? "まだ一覧を更新していません。" : scanReport.Describe(this); }
+        }
         internal string Diagnostics {
             get {
+                if (scanReport != null && scanReport.ProcessListFailed) return "LINEのプロセス一覧を取得できません。";
+                if (scanReport != null && scanReport.WindowListFailed) return "LINEのウィンドウ一覧を取得できません。";
                 return Running ? "LINEのトーク一覧に" + RowCount + "件、別のウィンドウに" + SeparateCount + "件表示されています。" +
                     (Unrecognized>0 ? " トークとして確認できないウィンドウが" + Unrecognized + "件あります。" : "") : "Windows版LINEが見つかりません。";
             }
         }
         internal Chat[] Scan() {
-            var windows = NativeWindows();
+            scanReport = new ScanReport();
+            var windows = ReadNativeWindows(scanReport);
+            ScannedWindows = windows;
             WindowsSeen=windows.Length;
             var separate = new List<Chat>();
             var entries = new List<Chat>();
             foreach (var c in windows) {
                 try {
                     var root = AutomationElement.FromHandle(c.Handle);
-                    if (root == null || root.Current.ProcessId != c.Pid) { Unrecognized++; continue; }
+                    if (root == null || root.Current.ProcessId != c.Pid) {
+                        scanReport.InvalidRoots++; Unrecognized++; continue;
+                    }
+                    bool multiple;
                     if (IsMain(c,root)) {
-                        entries.AddRange(ListItems(c).Select(i=>i.Chat));
-                    } else if (CorrectClass(root,"ChatWindow") || FindComposer(root,c.Pid)!=null) {
+                        entries.AddRange(ReadItems(c,root,scanReport).Select(i=>i.Chat));
+                    } else if (CorrectClass(root,"ChatWindow") || FindComposer(root,c.Pid,out multiple)!=null) {
                         separate.Add(c);
-                    } else Unrecognized++;
-                } catch { Unrecognized++; }
+                    } else {
+                        if (multiple) scanReport.MultipleEditors++;
+                        else scanReport.NoEditor++;
+                        Unrecognized++;
+                    }
+                } catch (Exception ex) {
+                    if (ex is ElementNotAvailableException || ex is ElementNotEnabledException ||
+                        ex is COMException || ex is InvalidOperationException || ex is UnauthorizedAccessException)
+                        scanReport.AutomationErrors++;
+                    else scanReport.OtherErrors++;
+                    Unrecognized++;
+                }
             }
             SeparateCount=separate.Count;
             RowCount=entries.Count;
@@ -165,7 +245,7 @@ namespace LineTimer {
         internal static Chat ResolveClosed(Chat old, Chat[] current) {
             var matches=current.Where(x=>x.Name==old.Name).ToArray();
             if (matches.Length!=1 || matches[0].Pid!=old.Pid || matches[0].Started!=old.Started ||
-                (old.RowId!=null && !old.SameRow(matches[0])))
+                !old.SameRow(matches[0]))
                 throw new InvalidOperationException("元のトークを特定できません。一覧を更新し、送信先を選び直してください。");
             return matches[0];
         }

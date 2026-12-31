@@ -159,6 +159,7 @@
     </MenuItem>
     <MenuItem Header="ヘルプ(_H)">
      <MenuItem Name="HelpMenu" Header="使い方(_H)" InputGestureText="F1"/>
+     <MenuItem Name="DiagnosticsMenu" Header="LINEの診断(_D)…"/>
      <MenuItem Name="AboutMenu" Header="バージョン情報(_A)"/>
     </MenuItem>
    </Menu>
@@ -196,9 +197,15 @@
    </StatusBar>
    <Border DockPanel.Dock="Bottom" Style="{StaticResource panel}" Margin="8,0,8,6">
     <DockPanel>
-     <Border Style="{StaticResource tab}" DockPanel.Dock="Top"><Border Style="{StaticResource caption}"><TextBlock Text="操作案内"/></Border></Border>
+     <Border Style="{StaticResource tab}" DockPanel.Dock="Top">
+      <DockPanel>
+       <Button Name="ShowDiagnostics" DockPanel.Dock="Right" Style="{StaticResource tool}" Content="LINEの診断…" FontSize="12" Padding="8,1" ToolTip="LINEのバージョンと、一覧の取得時に検出した問題を表示します。"/>
+       <Border Style="{StaticResource caption}"><TextBlock Text="操作案内"/></Border>
+      </DockPanel>
+     </Border>
      <StackPanel Margin="8,5,8,6">
-      <TextBlock Name="Diagnostics" FontFamily="Consolas, Meiryo UI" FontSize="12" Foreground="Black" Text="LINEのトークを確認しています。"/>
+      <TextBlock Name="MonitorNotice" Visibility="Collapsed" FontSize="12" FontWeight="Bold" TextTrimming="CharacterEllipsis" Margin="0,0,0,3"/>
+      <TextBlock Name="Diagnostics" TextTrimming="CharacterEllipsis" FontFamily="Consolas, Meiryo UI" FontSize="12" Foreground="Black" Text="LINEのトークを確認しています。"/>
       <TextBlock Name="Info" TextWrapping="Wrap" Margin="0,4,0,0" MinHeight="32" Text="LINEで「トーク」タブを開き、この画面でF5キーを押してください。"/>
      </StackPanel>
     </DockPanel>
@@ -211,6 +218,7 @@
        <DockPanel>
         <Button Name="Clear" DockPanel.Dock="Right" Content="選択を解除" Style="{StaticResource tool}" FontSize="12" Padding="5,1"/>
         <Border Style="{StaticResource caption}"><TextBlock Text="送信先"/></Border>
+        <TextBlock Name="WatchStatus" Text="自動更新" VerticalAlignment="Center" FontSize="12" ToolTip="一覧は自動で更新されます。選択中のトークの入力欄も定期的に確認します。"/>
        </DockPanel>
       </Border>
       <DockPanel DockPanel.Dock="Top" Margin="7">
