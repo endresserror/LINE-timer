@@ -128,8 +128,9 @@ namespace LineTimer {
             // precedence over its list entry. Ambiguous duplicate rows stay disabled.
             var result = new List<Chat>(separate);
             foreach (var c in entries) {
-                if (!separate.Any(s=>s.Pid==c.Pid && s.Name==c.Name) ||
-                    entries.Count(s=>s.Pid==c.Pid && s.Name==c.Name)>1) result.Add(c);
+                var hits=separate.Where(s=>s.Pid==c.Pid && s.Name==c.Name).ToArray();
+                if (hits.Length==1 && entries.Count(s=>s.Pid==c.Pid && s.Name==c.Name)==1) hits[0].Link(c);
+                else result.Add(c);
             }
             return result.ToArray();
         }
@@ -158,6 +159,14 @@ namespace LineTimer {
             var root=ChatRoot(matches[0].Handle,c.Pid);
             if (root==null || IsMain(matches[0],root)) return null;
             if (!CorrectClass(root,"ChatWindow") && FindComposer(root,c.Pid)==null) return null;
+            return matches[0].Link(c);
+        }
+        // Only before review, after the user has agreed to reopen the named chat.
+        internal static Chat ResolveClosed(Chat old, Chat[] current) {
+            var matches=current.Where(x=>x.Name==old.Name).ToArray();
+            if (matches.Length!=1 || matches[0].Pid!=old.Pid || matches[0].Started!=old.Started ||
+                (old.RowId!=null && !old.SameRow(matches[0])))
+                throw new InvalidOperationException("元のトークを特定できません。一覧を更新し、送信先を選び直してください。");
             return matches[0];
         }
         internal Chat Open(Chat c) {

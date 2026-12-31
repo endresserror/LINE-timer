@@ -19,6 +19,17 @@ namespace LineTimer {
         internal Chat(IntPtr handle, int pid, long started, string name) {
             Handle = handle; Pid = pid; Started = started; Name = name;
         }
+        internal bool SameRow(Chat other) {
+            return Pid==other.Pid && Started==other.Started && Name==other.Name &&
+                Source!=IntPtr.Zero && Source==other.Source && RowId!=null && other.RowId!=null &&
+                RowId.SequenceEqual(other.RowId);
+        }
+        internal Chat Link(Chat row) {
+            if (Pid==row.Pid && Started==row.Started && Name==row.Name && row.RowId!=null) {
+                Source=row.Source; RowId=(int[])row.RowId.Clone();
+            }
+            return this;
+        }
         internal bool Same(Chat other) {
             return Handle == other.Handle && Pid == other.Pid && Started == other.Started && Name == other.Name &&
                 (IsOpen || (Source == other.Source && RowId != null && other.RowId != null && RowId.SequenceEqual(other.RowId)));
@@ -101,12 +112,23 @@ namespace LineTimer {
         }
         private readonly Dictionary<Plan,Editor> prepared = new Dictionary<Plan,Editor>();
 
-        private static void CheckWindow(Chat c) {
+        internal enum State { Missing, Changed, Minimized, Blocked, Ready }
+        internal static State Probe(Chat c) {
             int id;
-            if (!Allowed(c.Pid) || GetWindowThreadProcessId(c.Handle,out id) == 0 || id != c.Pid ||
-                Caption(c.Handle) != c.Name || !IsWindowVisible(c.Handle) || !IsWindowEnabled(c.Handle))
-                throw new InvalidOperationException("トークが閉じられたか、表示名やウィンドウの状態が変わりました。");
-            if (IsIconic(c.Handle)) throw new InvalidOperationException("最小化したトークのウィンドウを元に戻してください。");
+            if (!c.IsOpen || !Allowed(c.Pid) || GetWindowThreadProcessId(c.Handle,out id)==0 ||
+                id!=c.Pid || !IsWindowVisible(c.Handle)) return State.Missing;
+            if (Caption(c.Handle)!=c.Name) return State.Changed;
+            if (IsIconic(c.Handle)) return State.Minimized;
+            if (!IsWindowEnabled(c.Handle)) return State.Blocked;
+            return State.Ready;
+        }
+        internal static void CheckWindow(Chat c) {
+            switch (Probe(c)) {
+                case State.Missing: throw new InvalidOperationException("トークが閉じています。「トークを開く」で開き直してください。");
+                case State.Changed: throw new InvalidOperationException("トーク名が変わりました。一覧を更新し、送信先を選び直してください。");
+                case State.Minimized: throw new InvalidOperationException("最小化したトークのウィンドウを元に戻してください。");
+                case State.Blocked: throw new InvalidOperationException("LINEのダイアログを閉じてください。");
+            }
         }
         private static Editor GetEditor(Chat c) {
             CheckWindow(c);
@@ -132,6 +154,15 @@ namespace LineTimer {
         }
         public void Inspect(Plan p) { CheckDraft(GetEditor(p.Chat),p); }
 
+        // The Windows LINE editor can interpret a UI Automation value as formatted text.
+        // Escape all user markup in that case; compare ONLY the displayed plain text.
+        internal static string EditorText(string text) {
+            if (text.IndexOf('<') < 0) return text;
+            string literal = text.Replace("&","&amp;").Replace("<","&lt;").Replace(">","&gt;")
+                                 .Replace("\n","<br>");
+            return "<span style=\"white-space: pre-wrap;\">" + literal + "</span>";
+        }
+
         public void Draft(Plan p, CancellationToken token) {
             var field = GetEditor(p.Chat);
             CheckDraft(field,p);
@@ -140,10 +171,17 @@ namespace LineTimer {
             token.ThrowIfCancellationRequested();
             CheckWindow(p.Chat);
             CheckDraft(field,p);
-            if (field.Read().Length == 0) field.Value.SetValue(p.Text);
+            var current = field.Read();
+            if (current.Length == 0) {
+                token.ThrowIfCancellationRequested();
+                field.Value.SetValue(EditorText(p.Text));
+            } else if (current!=p.Text) {
+                throw new InvalidOperationException("入力中の下書きが変わりました。内容を確認してください。");
+            }
             if (token.WaitHandle.WaitOne(300)) token.ThrowIfCancellationRequested();
             CheckWindow(p.Chat);
-            if (field.Read() != p.Text) throw new InvalidOperationException("LINEの下書きが予約した内容と一致しません。");
+            if (field.Read() != p.Text)
+                throw new InvalidOperationException("LINEの下書きと本文が一致しません。LINEの入力欄に同じ本文を直接貼り付け、送信せずに予約し直してください。");
             prepared[p] = field;
         }
         private static void CheckDesktop() {

@@ -21,7 +21,9 @@ namespace LineTimer {
             internal TextBlock Detail;
             internal string Custom;
             internal bool Selected { get { return Box.IsChecked == true; } }
-            internal string Mode { get { return (Chat.IsOpen ? "表示中" : "未表示") + (Custom == null ? "" : "・個別"); } }
+            internal bool Closed;
+            internal string ModeBeforeClose { get { return (Chat.IsOpen ? "表示中" : "未表示") + (Custom == null ? "" : "・個別"); } }
+            internal string Mode { get { return Closed ? "閉じています" + (Custom==null ? "" : "・個別") : ModeBeforeClose; } }
             public override string ToString() { return Chat.Name + "（個別）"; }
         }
         private readonly List<Row> rows = new List<Row>();
@@ -123,6 +125,7 @@ namespace LineTimer {
         private void UpdateTime() {
             DateTime now = Clock.Now;
             Label("Now").Text = Clock.Show(now);
+            CheckVisibleRows(now);
             Label("TimeStatus").Text = syncing ? "日本標準時と同期中…" : TimeSource.Status;
             Label("TimeStatus").FontWeight = TimeSource.Synced ? FontWeights.Normal : FontWeights.Bold;
             if (reviewing) Label("ReviewClock").Text = TimeSource.Status +
@@ -175,8 +178,10 @@ namespace LineTimer {
             Label("EmptyText").Text = !running ? "LINEにログインし、「一覧を更新」を押してください。" :
                 "LINEのトーク画面上部で「別のウィンドウで開く」を選び、タイマーで「一覧を更新」を押してください。";
             foreach (Chat chat in chats) {
-                Row prev = old.FirstOrDefault(x => x.Chat.Same(chat));
                 bool duplicate = chats.Count(c => c.Name == chat.Name) > 1;
+                Row prev = old.FirstOrDefault(x => x.Chat.Same(chat));
+                if (prev==null && !duplicate && old.Count(x=>x.Chat.Name==chat.Name)==1)
+                    prev=old.FirstOrDefault(x=>x.Chat.SameRow(chat));
                 var row = new Row { Chat = chat, Custom = prev == null ? null : prev.Custom };
                 var label = new TextBlock { Text = chat.Name, FontSize = 13, VerticalAlignment=VerticalAlignment.Center,
                     TextTrimming=TextTrimming.CharacterEllipsis, ToolTip = chat.Name };

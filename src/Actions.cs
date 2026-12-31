@@ -11,7 +11,7 @@ using System.Windows.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("LINE送信タイマー")]
 [assembly: System.Reflection.AssemblyProduct("LINE送信タイマー")]
-[assembly: System.Reflection.AssemblyVersion("2.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
 
 namespace LineTimer {
     internal sealed partial class MainScreen {
@@ -32,7 +32,7 @@ namespace LineTimer {
             Get<MenuItem>("QuitMenu").Click += delegate { win.Close(); };
             Get<MenuItem>("RefreshMenu").Click += delegate { Press("Reload"); };
             Get<MenuItem>("AboutMenu").Click += delegate {
-                MessageBox.Show(win,"LINE送信タイマー  2.2\r\nWindows版LINE用の非公式アプリです。\r\n\r\n" + Label("Diagnostics").Text,
+                MessageBox.Show(win,"LINE送信タイマー  2.3\r\nWindows版LINE用の非公式アプリです。\r\n\r\n" + Label("Diagnostics").Text,
                     "バージョン情報",MessageBoxButton.OK,MessageBoxImage.None);
             };
             Get<TextBox>("Filter").TextChanged += delegate { FilterRows(); };
@@ -70,7 +70,7 @@ namespace LineTimer {
             win.Closed += delegate { ReleaseCapture(); };
         }
         private string WindowSummary() {
-            return "トーク"+rows.Count+"件のうち、"+rows.Count(r=>r.Chat.IsOpen)+"件を別のウィンドウで表示中";
+            return "トーク"+rows.Count+"件のうち、"+rows.Count(r=>r.Chat.IsOpen && !r.Closed)+"件を別のウィンドウで表示中";
         }
         private void FilterRows() {
             string word=Get<TextBox>("Filter").Text.Trim();
@@ -89,29 +89,76 @@ namespace LineTimer {
             note.Text=hidden>0 ? "絞り込みで非表示になった"+hidden+"件も送信先に含まれます。" : "一致するトークはありません。";
             note.Visibility=hidden>0 || (rows.Count>0 && visible==0) ? Visibility.Visible : Visibility.Collapsed;
         }
+        private DateTime lastProbe;
+        // Only monitor idle rows. A confirmed plan always keeps its original handle.
+        private void CheckVisibleRows(DateTime now) {
+            if (busy || reviewing || (now>=lastProbe && (now-lastProbe).TotalMilliseconds<800)) return;
+            lastProbe=now;
+            bool changed=false;
+            foreach (var r in rows) {
+                if (!r.Chat.IsOpen || !r.Box.IsEnabled || r.Closed) continue;
+                if (LineWindow.Probe(r.Chat)!=LineWindow.State.Missing) continue;
+                changed=true; r.Closed=true;
+                if (r.Detail.Text==r.ModeBeforeClose || r.Detail.Text=="確認済み")
+                    SetRowStatus(r,r.Mode,true);
+            }
+            if (changed) Label("Diagnostics").Text=WindowSummary();
+        }
         private async Task<bool> ConnectSelected() {
             if (busy || reviewing) return false;
-            var missing=rows.Where(r=>r.Selected && !r.Chat.IsOpen).ToArray();
-            if (missing.Length==0) return true;
-            string people=String.Join("\r\n",missing.Take(8).Select(r=>"・"+r.Chat.Name));
+            var chosen=rows.Where(r=>r.Selected).ToArray();
+            foreach (var r in chosen.Where(x=>x.Chat.IsOpen)) {
+                if (r.Closed || LineWindow.Probe(r.Chat)==LineWindow.State.Missing) {
+                    r.Closed=true;
+                    SetRowStatus(r,r.Mode,true);
+                    continue;
+                }
+                try { LineWindow.CheckWindow(r.Chat); }
+                catch (Exception e) {
+                    SetRowStatus(r,Batch.Explain(e),true);
+                    Status("未予約","「"+r.Chat.Name+"」"+Batch.Explain(e),true); return false;
+                }
+            }
+            var missing=chosen.Where(r=>r.Closed || !r.Chat.IsOpen).ToArray();
+            if (missing.Length==0) {
+                foreach (var r in chosen) SetRowStatus(r,r.Mode);
+                return true;
+            }
+            Label("Diagnostics").Text=WindowSummary();
+            bool reconnect=missing.Any(r=>r.Closed);
+            string intro=reconnect ? "閉じたトークがあるため、送信先を再確認します。\r\n" : "";
+            string people=String.Join("\r\n",missing.Take(8).Select(r=>"・"+r.Chat.Name+(r.Closed?"（再確認）":"")));
             if (missing.Length>8) people+="\r\nほか "+(missing.Length-8)+"件";
-            if (MessageBox.Show(win,"次の"+missing.Length+"件のトークを、それぞれ別のウィンドウで開きますか？\r\n\r\n"+people+
+            if (MessageBox.Show(win,intro+"次の"+missing.Length+"件のトークを、それぞれ別のウィンドウで開きますか？\r\n\r\n"+people+
                 "\r\n\r\n未読のメッセージが既読になることがあります。この時点では、下書きの作成や送信は行いません。",
                 "トークを開く",MessageBoxButton.OKCancel,MessageBoxImage.None,MessageBoxResult.Cancel)!=MessageBoxResult.OK)
                 return false;
             Lock(true);
             int errors=0;
+            string firstFailure=null;
             try {
                 foreach(var r in missing) {
                     try {
                         SetRowStatus(r,"開いています");
-                        var open=await Task.Run(()=>new LineWindow().Open(r.Chat));
+                        var old=r.Chat;
+                        bool reopen=r.Closed;
+                        var open=await Task.Run(()=>{
+                            var line=new LineWindow();
+                            var candidate=reopen ? LineWindow.ResolveClosed(old,line.Scan()) : old;
+                            var resolved=line.Open(candidate);
+                            LineWindow.CheckWindow(resolved);
+                            return resolved;
+                        });
                         if (open.Name!=r.Chat.Name || !open.IsOpen || open.Pid!=r.Chat.Pid)
                             throw new InvalidOperationException("選択した相手と開いたトークの名前が一致しません。");
-                        r.Chat=open; SetRowStatus(r,r.Mode);
-                    } catch (Exception e) { errors++; SetRowStatus(r,Batch.Explain(e),true); }
+                        r.Chat=open; r.Closed=false; SetRowStatus(r,r.Mode);
+                    } catch (Exception e) {
+                        errors++;
+                        if (firstFailure==null) firstFailure="「"+r.Chat.Name+"」"+Batch.Explain(e);
+                        SetRowStatus(r,Batch.Explain(e),true);
+                    }
                 }
-                if (errors>0) Status("未予約",errors+"件のトークを開けませんでした。LINEで「別のウィンドウで開く」を選んでから、タイマーでF5キーを押してください。",true);
+                if (errors>0) Status("未予約",firstFailure,true);
                 Label("Diagnostics").Text=WindowSummary();
                 return errors==0;
             } finally { Lock(false); win.Activate(); }

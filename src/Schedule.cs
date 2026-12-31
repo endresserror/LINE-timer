@@ -62,7 +62,13 @@ namespace LineTimer {
     internal sealed class Outcome {
         internal int Requested, Cleared, Skipped, Uncertain;
         internal bool Ready, Cancelled, Past;
+        internal string Failure;
+        internal void Fail(Plan p, string reason) {
+            if (Failure==null) Failure="「"+p.Chat.Name+"」"+reason;
+        }
         internal string Summary(bool test) {
+            if (!Cancelled && !Ready && Failure!=null)
+                return (test ? "確認できません。" : "予約できません。") + Failure;
             if (test) return Ready ? "すべての入力欄を確認しました。まだ予約していません。予約するには「予約内容を確認」を押してください。" :
                 "入力欄を確認できないトークがあります。送信先一覧の「状態」をご確認ください。";
             string totals = "送信操作済み " + Cleared + "件、要確認 " + Uncertain + "件、未送信 " + Skipped + "件";
@@ -107,6 +113,7 @@ namespace LineTimer {
                         report(p,"確認済み");
                     } catch (Exception e) {
                         ok = false;
+                        result.Fail(p,Explain(e));
                         report(p,Explain(e));
                     }
                 }
@@ -119,7 +126,7 @@ namespace LineTimer {
                         app.Draft(p,token);
                         report(p,"下書き作成済み");
                     } catch (OperationCanceledException) { throw; }
-                    catch (Exception e) { report(p,Explain(e)); return result; }
+                    catch (Exception e) { result.Fail(p,Explain(e)); report(p,Explain(e)); return result; }
                 }
                 token.ThrowIfCancellationRequested();
                 if (target <= now()) { result.Past = true; return result; }
