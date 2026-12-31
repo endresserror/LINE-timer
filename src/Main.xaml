@@ -22,7 +22,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Border Name="B" Background="{TemplateBinding Background}" BorderBrush="Black" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
-            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            <ContentPresenter Name="Caption" VerticalAlignment="Center" HorizontalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -30,8 +30,10 @@
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="FontWeight" Value="Bold"/></Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter TargetName="B" Property="BorderBrush" Value="White"/>
-              <Setter TargetName="B" Property="Background" Value="White"/><Setter Property="Foreground" Value="Black"/>
+              <Setter TargetName="B" Property="BorderBrush" Value="#B9B9B9"/>
+              <Setter TargetName="B" Property="Background" Value="#EDEDED"/>
+              <Setter TargetName="Caption" Property="TextElement.Foreground" Value="#626262"/>
+              <Setter Property="Foreground" Value="#626262"/>
               <Setter Property="FontWeight" Value="Normal"/>
             </Trigger>
           </ControlTemplate.Triggers>
@@ -141,6 +143,20 @@
     <Setter Property="TextElement.FontWeight" Value="Bold"/><Setter Property="Padding" Value="9,6,9,4"/>
   </Style>
   <Style x:Key="rule" TargetType="Border"><Setter Property="BorderBrush" Value="Black"/><Setter Property="BorderThickness" Value="1,0,0,0"/></Style>
+  <DataTemplate x:Key="DiagnosticView">
+   <DockPanel Margin="16" Background="White">
+    <TextBlock DockPanel.Dock="Top" Text="診断結果" FontSize="16" FontWeight="Bold" Margin="0,0,0,8"/>
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+     <Button Name="CloseReport" DockPanel.Dock="Right" Content="閉じる" MinWidth="80" IsCancel="True"/>
+     <Button Name="SaveReport" DockPanel.Dock="Right" Content="診断結果を保存…" Margin="0,0,8,0"/>
+     <Button Name="UpdateReport" HorizontalAlignment="Left" Content="表示を更新"/>
+    </DockPanel>
+    <TextBlock DockPanel.Dock="Bottom" Margin="0,10,0,0" TextWrapping="Wrap" FontSize="12"
+               Text="トーク名や本文は記録しません。保存しなかったログはアプリの終了時に消えます。"/>
+    <TextBox Name="Report" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+             FontFamily="Consolas, Meiryo UI" Padding="8" AutomationProperties.Name="診断結果と診断ログ"/>
+   </DockPanel>
+  </DataTemplate>
  </Window.Resources>
  <Grid Background="White">
   <DockPanel Name="Home">
@@ -199,7 +215,7 @@
     <DockPanel>
      <Border Style="{StaticResource tab}" DockPanel.Dock="Top">
       <DockPanel>
-       <Button Name="ShowDiagnostics" DockPanel.Dock="Right" Style="{StaticResource tool}" Content="LINEの診断…" FontSize="12" Padding="8,1" ToolTip="LINEのバージョンと、一覧の取得時に検出した問題を表示します。"/>
+       <Button Name="ShowDiagnostics" DockPanel.Dock="Right" Style="{StaticResource tool}" Content="LINEの診断…" FontSize="12" Padding="8,1" ToolTip="LINEのバージョン、一覧の取得状況、診断ログを表示します。"/>
        <Border Style="{StaticResource caption}"><TextBlock Text="操作案内"/></Border>
       </DockPanel>
      </Border>
@@ -265,6 +281,8 @@
         <DockPanel>
          <TextBlock Text="送信日時" VerticalAlignment="Center" Margin="0,0,8,0"/>
          <Button Name="Soon" DockPanel.Dock="Right" Content="2分後" Margin="5,0,0,0"/>
+         <Button Name="PickDate" DockPanel.Dock="Right" Content="カレンダー…" Margin="5,0,0,0" Padding="8,4"
+                 ToolTip="カレンダーで日付を選び、時・分・秒を指定します。"/>
          <TextBox Name="Target" FontFamily="Consolas" FontSize="16" VerticalContentAlignment="Center" MaxLength="19" InputMethod.IsInputMethodEnabled="False" AutomationProperties.Name="送信日時"/>
         </DockPanel>
         <DockPanel Margin="0,9,0,0">
@@ -278,6 +296,33 @@
     </Grid>
    </Grid>
   </DockPanel>
+  <Border Name="DatePanel" Background="#55000000" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+   <Border Style="{StaticResource panel}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="18,14">
+    <StackPanel Width="272">
+     <DockPanel Margin="0,0,0,10">
+      <TextBlock DockPanel.Dock="Right" Text="日本時間" VerticalAlignment="Center" FontSize="12"/>
+      <TextBlock Text="送信日時を選択" FontWeight="Bold" FontSize="15"/>
+     </DockPanel>
+     <Viewbox Height="214" Stretch="Uniform">
+      <Calendar Name="Day" Language="ja-JP" SelectionMode="SingleDate" FirstDayOfWeek="Sunday"
+                AutomationProperties.Name="送信日"/>
+     </Viewbox>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
+      <ComboBox Name="Hour" Width="58" Height="29" AutomationProperties.Name="時"/>
+      <TextBlock Text="時" VerticalAlignment="Center" Margin="4,0,10,0"/>
+      <ComboBox Name="Minute" Width="58" Height="29" AutomationProperties.Name="分"/>
+      <TextBlock Text="分" VerticalAlignment="Center" Margin="4,0,10,0"/>
+      <ComboBox Name="Second" Width="58" Height="29" AutomationProperties.Name="秒"/>
+      <TextBlock Text="秒" VerticalAlignment="Center" Margin="4,0,0,0"/>
+     </StackPanel>
+     <TextBlock Name="DatePreview" Margin="0,10" TextAlignment="Center" FontWeight="Bold"/>
+     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+      <Button Name="ApplyDate" Content="日時を反映" Margin="0,0,8,0" Background="Black" Foreground="White"/>
+      <Button Name="CancelDate" Content="キャンセル"/>
+     </StackPanel>
+    </StackPanel>
+   </Border>
+  </Border>
   <Border Name="Confirmation" Background="White" Visibility="Collapsed" Padding="18">
    <Border Background="White" BorderBrush="Black" BorderThickness="1" Padding="13" MaxWidth="650" MaxHeight="545">
     <DockPanel>

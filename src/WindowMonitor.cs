@@ -43,7 +43,8 @@ namespace LineTimer {
                     Description = draft.Length == 0 ? "入力欄は空です" : other ? "別の下書きあり" : "本文と一致",
                     Warning = other
                 };
-            } catch (Exception) {
+            } catch (Exception e) {
+                DiagnosticLog.Record(LogStep.Input,e);
                 return new InputState { Description = InputProblem(plan.Chat), Warning = true };
             }
         }
@@ -58,7 +59,8 @@ namespace LineTimer {
                 string draft = current.Read();
                 if (draft.Length == 0) return "下書きが空です";
                 return draft == p.Text ? null : "下書きが変わりました";
-            } catch (Exception) {
+            } catch (Exception e) {
+                DiagnosticLog.Record(LogStep.Reservation,e);
                 original.Recheck = true;
                 return InputProblem(p.Chat);
             }
@@ -82,9 +84,6 @@ namespace LineTimer {
         private bool polling;
         private int watchRevision, inputCursor, ticksSinceScan;
 
-        private void ShowDiagnostics() {
-            MessageBox.Show(win, diagnosticDetails, "LINEの診断", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
         private void MonitorNotice(string message) {
             var note = Label("MonitorNotice");
             note.Text = message;
@@ -133,7 +132,7 @@ namespace LineTimer {
         // Only one idle poll at a time. Locking, reviewing and closing invalidate
         // outstanding results, even if the operation ends before the poll returns.
         private async Task WatchWindows() {
-            if (polling || busy || reviewing) return;
+            if (polling || busy || reviewing || pickingDate) return;
             polling = true;
             int revision = watchRevision;
             try {
@@ -164,8 +163,9 @@ namespace LineTimer {
                     r.Hint.FontWeight = state.Warning ? FontWeights.Bold : FontWeights.Normal;
                     if ((change.Length > 0 || state.Warning) && r.Detail.Text == "確認済み") SetRowStatus(r,r.Mode);
                 }
-            } catch (Exception) {
+            } catch (Exception e) {
                 if (revision == watchRevision) {
+                    DiagnosticLog.Record(LogStep.Watch,e);
                     lastScan = null;
                     MonitorNotice("LINEの状態を確認できません。一覧を更新してください。");
                 }

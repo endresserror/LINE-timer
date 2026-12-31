@@ -21,7 +21,11 @@ namespace LineTimer {
             app.Startup += async delegate {
                 try {
                     var screen = new MainScreen(CreateWindow(),false);
+                    Check(System.IO.File.ReadLines("はじめに.txt").First()=="LINE送信タイマー "+AppVersion,
+                        "documentation and application versions agree");
+                    screen.TestDateSelection();
                     await screen.TestMonitor();
+                    screen.TestDiagnostics();
                     app.Shutdown(0);
                 } catch (Exception e) { Console.WriteLine(e); app.Shutdown(1); }
             };

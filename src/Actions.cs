@@ -11,12 +11,13 @@ using System.Windows.Threading;
 
 [assembly: System.Reflection.AssemblyTitle("LINE送信タイマー")]
 [assembly: System.Reflection.AssemblyProduct("LINE送信タイマー")]
-[assembly: System.Reflection.AssemblyVersion("2.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.5.0.0")]
 
 namespace LineTimer {
     internal sealed partial class MainScreen {
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window,int id,uint flags,uint code);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window,int id);
+        internal static readonly string AppVersion = typeof(MainScreen).Assembly.GetName().Version.ToString(2);
         const int CaptureKey=708;
         private readonly DispatcherTimer timeout=new DispatcherTimer{Interval=TimeSpan.FromSeconds(30)};
         private HwndSource source;
@@ -34,7 +35,7 @@ namespace LineTimer {
             Btn("ShowDiagnostics").Click += delegate { ShowDiagnostics(); };
             Get<MenuItem>("DiagnosticsMenu").Click += delegate { ShowDiagnostics(); };
             Get<MenuItem>("AboutMenu").Click += delegate {
-                MessageBox.Show(win,"LINE送信タイマー  2.4\r\nWindows版LINE用の非公式アプリです。\r\n\r\n" + diagnosticDetails,
+                MessageBox.Show(win,"LINE送信タイマー  " + AppVersion + "\r\nWindows版LINE用の非公式アプリです。\r\n\r\n" + diagnosticDetails,
                     "バージョン情報",MessageBoxButton.OK,MessageBoxImage.None);
             };
             Get<TextBox>("Filter").TextChanged += delegate { FilterRows(); };
@@ -42,7 +43,7 @@ namespace LineTimer {
                 MessageBox.Show(win,
                     "1. LINEで「トーク」タブを開きます。送信先は自動で更新されます（手動更新はF5）。\r\n" +
                     "2. 送信先を選び、「トークを開く」を押します。\r\n" +
-                    "3. 本文と送信日時を入力し、「入力欄を確認」を押します。\r\n" +
+                    "3. 本文を入力し、送信日時を手入力かカレンダーで指定して、「入力欄を確認」を押します。\r\n" +
                     "4. LINEの送信方法を「Enter」に設定し、「予約内容を確認」を押します。\r\n5. 送信先と本文を確認し、「この内容で予約する」を押します。\r\n\r\n" +
                     "一覧に相手がいない場合は、LINEのトーク画面で「別のウィンドウで開く」を選びます。\r\nタイマーで「送信先を追加」を押し、相手のトークの入力欄をクリックしてF8キーを押します。\r\n\r\n" +
                     "「LINEの診断」でバージョンや一覧を取得できない理由を確認できます。\r\n予約を確定すると、各トークに下書きが入ります。取り消しても下書きは残ります。\r\n送信が終わるまで、トークを開いたままにして、PCをロックしないでください。\r\n初めて使うときは、自分の「Keepメモ」でお試しください。",
@@ -57,6 +58,13 @@ namespace LineTimer {
                 if (await ConnectSelected()) Status("未予約","選択したトークはすべて開いています。本文と送信日時を入力してください。");
             };
             win.PreviewKeyDown += (s,e) => {
+                if (pickingDate) {
+                    if (e.Key == Key.Escape && !new[] { "Hour", "Minute", "Second" }.Any(id=>Get<ComboBox>(id).IsDropDownOpen)) {
+                        e.Handled = true;
+                        CloseDateSelection();
+                    }
+                    return;
+                }
                 if (e.Key==Key.Escape) {
                     if (reviewing) EndReview();
                     else if (capturing) CancelCapture();
@@ -102,6 +110,7 @@ namespace LineTimer {
                 }
                 try { LineWindow.CheckWindow(r.Chat); }
                 catch (Exception e) {
+                    DiagnosticLog.Record(LogStep.InspectWindow,e);
                     SetRowStatus(r,Batch.Explain(e),true);
                     Status("未予約","「"+r.Chat.Name+"」"+Batch.Explain(e),true); return false;
                 }
@@ -140,6 +149,7 @@ namespace LineTimer {
                             throw new InvalidOperationException("選択した相手と開いたトークの名前が一致しません。");
                         r.Chat=open; r.Closed=false; SetRowStatus(r,r.Mode);
                     } catch (Exception e) {
+                        DiagnosticLog.Record(LogStep.Open,e);
                         errors++;
                         if (firstFailure==null) firstFailure="「"+r.Chat.Name+"」"+Batch.Explain(e);
                         SetRowStatus(r,Batch.Explain(e),true);
@@ -192,7 +202,10 @@ namespace LineTimer {
             try {
                 var selected=await Task.Run(()=>new LineWindow().Capture(foreground));
                 Attach(selected);
-            } catch (Exception e) { Status("追加できません",Batch.Explain(e),true); }
+            } catch (Exception e) {
+                DiagnosticLog.Record(LogStep.Capture,e);
+                Status("追加できません",Batch.Explain(e),true);
+            }
             finally { Lock(false); win.Activate(); }
         }
         internal void Attach(Chat selected) {

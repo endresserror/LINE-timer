@@ -128,11 +128,13 @@ namespace LineTimer {
             try {
                 if (Stopwatch.GetTimestamp() < nextAttempt) return;
                 Sample s = null;
+                Exception failure = null;
                 try { s = Query(); }
-                catch (Exception) { /* DNS errors, unavailable sockets, blocked UDP or timeout */ }
+                catch (Exception e) { failure = e; }
                 nextAttempt = Stopwatch.GetTimestamp() + 17L * Stopwatch.Frequency;
                 if (s != null) latest = s;
                 failed = s == null;
+                if (failed) DiagnosticLog.Record(LogStep.SyncTime, failure);
             } finally { Interlocked.Exchange(ref busy, 0); }
         }
     }

@@ -65,6 +65,7 @@ namespace LineTimer {
             accent = (Brush)win.Resources["brand"]; muted = (Brush)win.Resources["muted"];
             target = Get<TextBox>("Target"); body = Get<TextBox>("Body"); recipient = Get<ComboBox>("Recipient");
             InstallActions();
+            InstallDateSelection();
             target.Text = Clock.Show(Clock.InitialTarget(Clock.Now));
             Btn("Soon").Click += delegate { target.Text = Clock.Show(Clock.Now.AddMinutes(2)); };
             Btn("Reload").Click += async delegate { await Scan(); };
@@ -145,13 +146,14 @@ namespace LineTimer {
         private void UpdateTime() {
             DateTime now = Clock.Now;
             Label("Now").Text = Clock.Show(now);
+            if (pickingDate) UpdateDateSelection();
             Label("TimeStatus").Text = syncing ? "日本標準時と同期中…" : TimeSource.Status;
             Label("TimeStatus").FontWeight = TimeSource.Synced ? FontWeights.Normal : FontWeights.Bold;
             if (reviewing) Label("ReviewClock").Text = TimeSource.Status +
                 (TimeSource.Synced ? "。通信状況によっては、届くまでに時間がかかります。" : "。Windowsの時刻が正しいことを確認してください。");
             DateTime d;
-            try { d = busy && cancel != null ? due : Clock.Parse(target.Text); }
-            catch { Label("Countdown").Text = "--:--:--"; return; }
+            if (busy && cancel != null) d = due;
+            else if (!Clock.TryParse(target.Text,out d)) { Label("Countdown").Text = "--:--:--"; return; }
             TimeSpan left = d - now;
             Label("Countdown").Text = Clock.Remaining(left);
             if (phase == "予約中" && !refreshed && left.TotalSeconds <= 45 && left.TotalSeconds >= 18) {
@@ -164,7 +166,7 @@ namespace LineTimer {
             if (locked) watchRevision++;
             Label("WatchStatus").Text = locked ? "一覧固定" : "自動更新";
             busy = locked;
-            foreach (string s in new[]{"Soon","Target","Chats","Reload","Body","Recipient","Check","Review",
+            foreach (string s in new[]{"Soon","PickDate","Target","Chats","Reload","Body","Recipient","Check","Review",
                 "Open","Capture","Clear","Filter","OpenMenu","CaptureMenu","ClearMenu","ReviewMenu","CheckMenu","RefreshMenu"})
                 Get<FrameworkElement>(s).IsEnabled = !locked;
             Get<MenuItem>("StopMenu").IsEnabled = locked && cancel != null;
@@ -183,7 +185,8 @@ namespace LineTimer {
                 var chats = await Task.Run(() => app.Scan());
                 ApplyScan(app,chats,false);
                 if (app.ScanFailed) { Status("一覧を取得できません","「LINEの診断」を確認してください。",true); return; }
-            } catch (Exception) {
+            } catch (Exception e) {
+                DiagnosticLog.Record(LogStep.ChatList,e);
                 lastScan = null;
                 diagnosticDetails = "一覧の取得中にエラーが発生しました。F5キーで再度お試しください。";
                 Status("一覧を取得できません","LINEとタイマーを終了し、どちらも管理者権限を使わずに起動してください。",true);
@@ -360,6 +363,7 @@ namespace LineTimer {
                     foreach (var r in map.Values) r.Box.IsChecked = false;
                 }
             } catch (Exception e) {
+                DiagnosticLog.Record(LogStep.Batch,e);
                 Status("処理を停止しました",Batch.Explain(e) + " LINEの状態を確認してください。",true);
             } finally {
                 MonitorNotice("");

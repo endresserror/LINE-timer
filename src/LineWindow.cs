@@ -100,7 +100,8 @@ namespace LineTimer {
             var owners = new Dictionary<int,long>();
             Process[] processes;
             try { processes = Process.GetProcessesByName(AppName); }
-            catch {
+            catch (Exception e) {
+                DiagnosticLog.Record(LogStep.ProcessList, e);
                 if (report == null) throw;
                 report.ProcessListFailed = true;
                 return list.ToArray();
@@ -110,7 +111,8 @@ namespace LineTimer {
                     if (!Allowed(p.Id)) continue;
                     Running = true;
                     owners[p.Id] = p.StartTime.ToUniversalTime().Ticks;
-                } catch {
+                } catch (Exception e) {
+                    DiagnosticLog.Record(LogStep.ProcessInfo, e);
                     if (report != null) report.ProcessErrors++;
                     continue;
                 }
@@ -124,7 +126,10 @@ namespace LineTimer {
                 if (!String.IsNullOrWhiteSpace(title)) list.Add(new Chat(h,id,owners[id],title));
                 return true;
             },IntPtr.Zero);
-            if (report != null && !completed) report.WindowListFailed = true;
+            if (!completed) {
+                DiagnosticLog.Record(LogStep.Windows);
+                if (report != null) report.WindowListFailed = true;
+            }
             return list.OrderBy(c=>c.Name,StringComparer.CurrentCulture).ToArray();
         }
 

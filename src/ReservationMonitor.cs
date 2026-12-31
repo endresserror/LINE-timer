@@ -24,7 +24,10 @@ namespace LineTimer {
         }
         private string Read(Plan p) {
             try { return source.CheckReservation(p); }
-            catch (Exception) { return "入力欄を確認できません"; }
+            catch (Exception e) {
+                DiagnosticLog.Record(LogStep.Reservation,e);
+                return "入力欄を確認できません";
+            }
         }
         internal void Tick(double remainingMs) {
             // Only the batch thread reports results. A slow provider cannot block

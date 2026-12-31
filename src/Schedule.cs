@@ -13,9 +13,12 @@ namespace LineTimer {
         internal static DateTime InitialTarget(DateTime now) { return now.AddMinutes(10); }
         internal const string Format = "yyyy/MM/dd HH:mm:ss";
         internal static string Show(DateTime d) { return d.ToString(Format, CultureInfo.InvariantCulture); }
+        internal static bool TryParse(string s, out DateTime d) {
+            return DateTime.TryParseExact(s.Trim(), Format, CultureInfo.InvariantCulture, DateTimeStyles.None, out d);
+        }
         internal static DateTime Parse(string s) {
             DateTime d;
-            if (!DateTime.TryParseExact(s.Trim(), Format, CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
+            if (!TryParse(s, out d))
                 throw new ArgumentException("送信日時は「年/月/日 時:分:秒」の形式で入力してください（例 2028/04/15 18:30:00）。");
             return d;
         }
@@ -113,6 +116,7 @@ namespace LineTimer {
                         app.Inspect(p);
                         report(p,"確認済み");
                     } catch (Exception e) {
+                        DiagnosticLog.Record(LogStep.Input,e);
                         ok = false;
                         result.Fail(p,Explain(e));
                         report(p,Explain(e));
@@ -127,7 +131,10 @@ namespace LineTimer {
                         app.Draft(p,token);
                         report(p,"下書き作成済み");
                     } catch (OperationCanceledException) { throw; }
-                    catch (Exception e) { result.Fail(p,Explain(e)); report(p,Explain(e)); return result; }
+                    catch (Exception e) {
+                        DiagnosticLog.Record(LogStep.Draft,e);
+                        result.Fail(p,Explain(e)); report(p,Explain(e)); return result;
+                    }
                 }
                 token.ThrowIfCancellationRequested();
                 if (target <= now()) { result.Past = true; return result; }
@@ -162,7 +169,10 @@ namespace LineTimer {
                             try {
                                 if (warm != null) warm.WarmUp(jobs[i]);
                                 else app.IsEmpty(jobs[i]);
-                            } catch (Exception e) { warning = Explain(e); }
+                            } catch (Exception e) {
+                                DiagnosticLog.Record(LogStep.WarmUp,e);
+                                warning = Explain(e);
+                            }
                             if (monitor != null) monitor.Update(i,warning);
                         }
                         continue;
@@ -194,7 +204,10 @@ namespace LineTimer {
                             double ms = elapsed[i].Value / (double)TimeSpan.TicksPerMillisecond;
                             posted[i] = " +" + ms.ToString("0.00",CultureInfo.InvariantCulture) + " ms";
                             report(jobs[i],"要確認\n" + posted[i]);
-                        } else if (errors[i]!=null) report(jobs[i],"未送信　" + Explain(errors[i]));
+                        } else if (errors[i]!=null) {
+                            DiagnosticLog.Record(LogStep.Post,errors[i]);
+                            report(jobs[i],"未送信　" + Explain(errors[i]));
+                        }
                         else report(jobs[i],"未送信");
                     }
                 }
@@ -208,7 +221,10 @@ namespace LineTimer {
                             if (token.WaitHandle.WaitOne(100)) break;
                             if (app.IsEmpty(p)) { empty = true; break; }
                         }
-                    } catch { /* Unknown after Enter: never post again. */ }
+                    } catch (Exception e) {
+                        // Unknown after Enter: never post again.
+                        DiagnosticLog.Record(LogStep.Verify,e);
+                    }
                     if (empty) { result.Cleared++; report(p,"送信操作済み\n" + posted[k]); }
                     else { result.Uncertain++; report(p,"要確認\n" + posted[k]); }
                 }

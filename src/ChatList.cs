@@ -105,7 +105,8 @@ namespace LineTimer {
                     chat.Source = main.Handle;
                     chat.RowId = button.GetRuntimeId();
                     result.Add(new Item { Chat=chat, Button=button });
-                } catch (ElementNotAvailableException) {
+                } catch (ElementNotAvailableException e) {
+                    DiagnosticLog.Record(LogStep.ChatList, e);
                     if (report != null) report.VanishedRows++;
                 }
             }
@@ -124,9 +125,14 @@ namespace LineTimer {
                 try {
                     var info = process.MainModule.FileVersionInfo;
                     string version = new Version(info.FileMajorPart,info.FileMinorPart,info.FileBuildPart,info.FilePrivatePart).ToString();
-                    if (version == "0.0.0.0") VersionErrors++;
-                    else versions.Add(version);
-                } catch { VersionErrors++; }
+                    if (version == "0.0.0.0") {
+                        DiagnosticLog.Record(LogStep.Version);
+                        VersionErrors++;
+                    } else versions.Add(version);
+                } catch (Exception e) {
+                    DiagnosticLog.Record(LogStep.Version, e);
+                    VersionErrors++;
+                }
             }
             private static void Add(List<string> lines, string label, int count) {
                 if (count > 0) lines.Add(label + "　" + count + "件");
@@ -182,6 +188,7 @@ namespace LineTimer {
                 try {
                     var root = AutomationElement.FromHandle(c.Handle);
                     if (root == null || root.Current.ProcessId != c.Pid) {
+                        DiagnosticLog.Record(LogStep.InspectWindow);
                         scanReport.InvalidRoots++; Unrecognized++; continue;
                     }
                     bool multiple;
@@ -195,6 +202,7 @@ namespace LineTimer {
                         Unrecognized++;
                     }
                 } catch (Exception ex) {
+                    DiagnosticLog.Record(LogStep.InspectWindow, ex);
                     if (ex is ElementNotAvailableException || ex is ElementNotEnabledException ||
                         ex is COMException || ex is InvalidOperationException || ex is UnauthorizedAccessException)
                         scanReport.AutomationErrors++;
